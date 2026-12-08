@@ -1,8 +1,19 @@
-"""Cloud adapter; explicit manual action only."""
+"""Cloud adapter; explicit manual action only.
+
+DISCOVERY BUILD (PF10A): this fork exists to learn the PF10 Pro's cloud model
+string and MiOT property map from the HA log. After login it logs the FULL
+device record of every device on the account at WARNING level, and after a
+feeder is matched it performs a read-only get_properties sweep (siids 2..8,
+piids 1..12) and logs the raw responses. No new action calls are added; the
+manual feed action remains exactly as upstream (disabled by default).
+"""
+import logging
 from threading import RLock
 from .control import send_one
-from .const import MODEL
+from .const import COUNTRY, MODEL, MODEL_PREFIX
 from .dreame_cloud.protocol import DreameVacuumDreameHomeCloudProtocol
+
+_LOGGER = logging.getLogger(__name__)
 
 PREFIX = "mova/mova-pet/mova-pet-feeder"
 PROPERTIES = {(2, 1): "device_status", (2, 2): "warning_mask", (2, 3): "fault_mask", (2, 4): "bowl_weight", (2, 5): "supplement_remaining", (3, 1): "battery", (3, 2): "feeding_mode", (3, 5): "configured_weight", (3, 9): "child_lock", (1000, 1): "camera_enabled", (1000, 2): "sd_card_status"}
@@ -14,7 +25,7 @@ class CloudError(Exception):
 
 class NutriPalAPI:
     def __init__(self, username, password):
-        self.cloud = DreameVacuumDreameHomeCloudProtocol(username=username, password=password, account_type="mova", country="eu")
+        self.cloud = DreameVacuumDreameHomeCloudProtocol(username=username, password=password, account_type="mova", country=COUNTRY)
         self.device = None
         self.lock = RLock()
 
@@ -29,7 +40,14 @@ class NutriPalAPI:
         response = self.cloud.get_devices()
         if not isinstance(response, dict):
             raise CloudError("Device list unavailable")
-        devices = [d for d in response.get("page", {}).get("records", []) if d.get("model") == MODEL]
+        records = response.get("page", {}).get("records", [])
+        # DISCOVERY BUILD: log the FULL record of EVERY device on the account,
+        # not just feeders. This is how the PF10A's cloud model string, did and
+        # bindDomain are read off the HA log after sign-in.
+        _LOGGER.warning("MOVA DISCOVERY: %d device record(s) on this account (country=%s)", len(records), COUNTRY)
+        for record in records:
+            _LOGGER.warning("MOVA DISCOVERY device record: %r", record)
+        devices = [d for d in records if d.get("model") == MODEL or (isinstance(d.get("model"), str) and d.get("model").startswith(MODEL_PREFIX))]
         if did is not None:
             devices = [d for d in devices if str(d.get("did")) == str(did)]
         if len(devices) != 1:
@@ -37,12 +55,41 @@ class NutriPalAPI:
         self.device = devices[0]
         self.cloud._did = str(self.device["did"])
         self.cloud._host = self.device["bindDomain"]
-        self.cloud._model = MODEL
+        self.cloud._model = self.device.get("model") or MODEL
+        _LOGGER.warning("MOVA DISCOVERY matched feeder: model=%r did=%r bindDomain=%r name=%r", self.device.get("model"), self.device.get("did"), self.device.get("bindDomain"), self.device.get("name"))
+        self._probe_properties()
         return self.device
 
+    def _probe_properties(self):
+        """DISCOVERY BUILD ONLY: read-only MiOT property sweep.
+
+        Requests piids 1..12 for each siid 2..8 on the matched feeder and logs
+        every raw response, so the device's real property map can be read from
+        the HA log. This never sends an action and never writes a property;
+        failures are logged and never fatal to discovery.
+        """
+        did = str(self.device["did"])
+        for siid in range(2, 9):
+            params = [{"did": did, "siid": siid, "piid": piid} for piid in range(1, 13)]
+            try:
+                result = self.cloud.send("get_properties", params, retry_count=0, timeout=15)
+            except Exception as exc:  # noqa: BLE001 - discovery must survive probe failures
+                _LOGGER.warning("MOVA DISCOVERY probe siid=%s failed: %s: %s", siid, type(exc).__name__, exc)
+                continue
+            _LOGGER.warning("MOVA DISCOVERY probe siid=%s result: %r", siid, result)
+
     def call(self, endpoint, params):
-        response = self.cloud._api_call(f"{PREFIX}/{endpoint}", {"did": int(self.device["did"]), "model": MODEL, **params}, retry_count=0, timeout=15)
+        # DISCOVERY BUILD: use the matched device's actual model string (the
+        # PF10A's differs from the NutriPal MODEL), and log endpoint failures
+        # instead of raising, so a PF10A did rejected by these NutriPal-era
+        # endpoints shows up in the log rather than crashing setup.
+        try:
+            response = self.cloud._api_call(f"{PREFIX}/{endpoint}", {"did": int(self.device["did"]), "model": self.device.get("model") or MODEL, **params}, retry_count=0, timeout=15)
+        except Exception as exc:  # noqa: BLE001 - stats endpoints are best-effort in the discovery build
+            _LOGGER.warning("MOVA DISCOVERY stats call %s failed: %s: %s", endpoint, type(exc).__name__, exc)
+            return None
         if not isinstance(response, dict) or response.get("code") != 200:
+            _LOGGER.warning("MOVA DISCOVERY stats call %s returned: %r", endpoint, response)
             return None
         return response.get("data")
 
@@ -74,7 +121,7 @@ class NutriPalAPI:
                         data[key] = item.get("value")
         from datetime import timedelta
         def date_params(date):
-            return {"startLocalDateTime": date.strftime("%Y-%m-%d 00:00:00"), "zone": "Europe/Paris"}
+            return {"startLocalDateTime": date.strftime("%Y-%m-%d 00:00:00"), "zone": "Australia/Sydney"}
         for suffix, date in (("today", now), ("yesterday", now - timedelta(days=1))):
             params = date_params(date)
             intake = self.call("video/record/queryDailyIntakeGrams", params)

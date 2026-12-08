@@ -13,7 +13,7 @@ from .control import manual_allowed, confirm_pending
 from .presentation import next_scheduled_meal
 
 _LOGGER = logging.getLogger(__name__)
-TZ = ZoneInfo('Europe/Paris')
+TZ = ZoneInfo('Australia/Sydney')  # DISCOVERY BUILD (PF10A): upstream uses Europe/Paris
 
 class NutriPalCoordinator(DataUpdateCoordinator):
     def __init__(self, hass, entry, api):

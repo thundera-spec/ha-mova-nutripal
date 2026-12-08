@@ -1,5 +1,8 @@
 # MOVA NutriPal for Home Assistant
 
+> **⚠ DISCOVERY BUILD — PF10A mapping, not for general use.**
+> This is a fork of [GuillaumeBerland/ha-mova-nutripal](https://github.com/GuillaumeBerland/ha-mova-nutripal) v0.2.2 (MIT), modified only to discover the cloud model string and MiOT property map of a **MOVA PF10 Pro (hardware PF10A)** on the **Singapore (`sg`) MOVA cloud**. On sign-in it logs the full device record of every device on the account plus a read-only `get_properties` sweep (siids 2–8) to the Home Assistant log at WARNING level (search the log for `MOVA DISCOVERY`). The manual feed action remains **disabled by default, exactly as upstream**, and no new action calls were added. Timezone for feeding dates is `Australia/Sydney`. Do not use this build for day-to-day feeding; it exists to produce the data needed for a proper PF10A build. The upstream README follows unchanged below.
+
 **Experimental — unofficial community integration.** Tested device model: `mova.feeder.q2503` (NutriPal 10 Ultra). EU MOVA cloud; currently uses Europe/Paris for feeding dates. The 0.1.0 read-only version was tested in Home Assistant Core 2026.11.2. The 0.2.x release still requires live validation. No affiliation with MOVA or Dreame.
 
 ## Features
